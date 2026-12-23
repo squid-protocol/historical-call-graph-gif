@@ -29,7 +29,7 @@ Made from full clones of each repository with:
 ```bash
 historical-call-graph-gif make curl  -n 24 --preset square --gif-width 800
 historical-call-graph-gif make flask -n 14 --preset square --gif-width 640
-historical-call-graph-gif make expat -n 14 --preset square --gif-width 640     # needs a scanner with --include-vendor
+historical-call-graph-gif make expat -n 14 --preset square --gif-width 640     # needs gitgalaxy newer than 2.13.0
 ```
 
 ## Install
