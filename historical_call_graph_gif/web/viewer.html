@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__: roads</title>
 <style>
-:root{--bg:#0b0f17;--panel:#121826;--line:#243049;--fg:#e6ebf5;--dim:#9aa6bf;--lime:#d2f56a;--teal:#38d6a4;--blue:#3b86f0;--amber:#ffb000;--hi:#ffe9a8}
+:root{--bg:#0b0f17;--panel:#121826;--line:#243049;--fg:#e6ebf5;--dim:#9aa6bf;--lime:#d2f56a;--teal:#38d6a4;--blue:#3b86f0;--amber:#ffb000;--violet:#c58bff;--hi:#ffe9a8}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 #cv{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none;cursor:grab}
@@ -61,13 +61,13 @@ body.pan #caption{left:calc((100% - 360px)/2);max-width:calc(100% - 392px)}
   <select id="speed" aria-label="Speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
   <label class="tg"><input type="checkbox" id="tgRoads" checked>roads</label>
   <label class="tg"><input type="checkbox" id="tgLabels" checked>labels</label>
-  <label class="tg" title="Highlight what was born or died at each snapshot"><input type="checkbox" id="tgChg" checked>changes</label>
+  <label class="tg" title="Highlight what was born, died, moved or renamed at each snapshot"><input type="checkbox" id="tgChg" checked>changes</label>
   <input id="q" type="search" placeholder="find a function" aria-label="Find a function">
 </div>
 <div id="legend">
   <div>road colour = age</div><div id="grad"></div><div><span>new</span><span id="legold">old</span></div>
   <div>road width = calls merged</div>
-  <div><span class="dot" style="background:var(--lime)"></span>born &nbsp; <span class="dot" style="background:var(--amber)"></span>died</div>
+  <div><span class="dot" style="background:var(--lime)"></span>born &nbsp; <span class="dot" style="background:var(--amber)"></span>died<span id="legmv"> &nbsp; <span class="dot" style="background:var(--violet)"></span>moved or renamed</span></div>
   <div>click a function or file &middot; wheel to zoom</div>
   <div id="dropnote" class="note" style="display:none;color:#ffb000"></div>
 </div>
@@ -87,6 +87,10 @@ function rampColor(a){a=Math.min(1,Math.max(0,a));const x=a*2,i=Math.min(1,Math.
 /* ---------- preprocessing ---------- */
 const alive=[];for(let s=0;s<N;s++)alive.push(new Uint8Array(FN.length));
 FN.forEach((f,i)=>{const rg=f[14];for(let k=0;k<rg.length;k+=2)for(let s=rg[k];s<=rg[k+1];s++)alive[s][i]=1;});
+/* per snapshot: functions that arrived by a move or a rename, and dots a moved function left behind */
+const arrived=[],left=[];for(let s=0;s<N;s++){arrived.push(new Set());left.push(new Set());}
+FN.forEach((f,i)=>{const h=f[15]||{};(h.names||[]).slice(1).forEach(n=>arrived[n[0]].add(i));(h.from||[]).forEach(m=>arrived[m[0]].add(i));(h.to||[]).forEach(m=>left[m[0]].add(i));});
+const nameAt=(i,s)=>{const f=FN[i];let n=f[0];const h=f[15]&&f[15].names;if(h){n=h[0][1];for(const [q,x] of h)if(q<=s)n=x;}return n;};
 const edgesAt=[];for(let s=0;s<N;s++)edgesAt.push([]);
 E.forEach((e,i)=>{const rg=e[2];for(let k=0;k<rg.length;k+=2)for(let s=rg[k];s<=rg[k+1];s++)edgesAt[s].push(i);});
 const indeg=[];for(let s=0;s<N;s++){const a=new Uint16Array(FN.length);for(const ei of edgesAt[s])a[E[ei][1]]++;indeg.push(a);}
@@ -135,15 +139,17 @@ function draw(){
       for(let i=0;i<R.length;i++)if(R[i].c[s-1]&&!R[i].c[s]){ctx.lineWidth=(.35+.25*Math.sqrt(R[i].c[s-1]))*1.15/k;ctx.stroke(roadPath[i]);}}
   }
   // functions
-  const buckets=[[],[],[],[],[],[]],born=[],died=[];
+  const buckets=[[],[],[],[],[],[]],born=[],died=[],mvIn=[],mvOut=[];
   for(let i=0;i<FN.length;i++){const f=FN[i];if(!vis(f[2],f[3],f[4]))continue;
     const a=alive[s][i],p=s?alive[s-1][i]:a;
-    if(a&&!p&&s>0&&ch)born.push(i);else if(a)buckets[Math.min(5,Math.floor(Math.log2(1+indeg[s][i])*1.3))].push(i);else if(p&&s>0&&ch)died.push(i);}
+    if(a&&s>0&&ch&&arrived[s].has(i))mvIn.push(i);else if(!a&&p&&s>0&&ch&&left[s].has(i))mvOut.push(i);else if(a&&!p&&s>0&&ch)born.push(i);else if(a)buckets[Math.min(5,Math.floor(Math.log2(1+indeg[s][i])*1.3))].push(i);else if(p&&s>0&&ch)died.push(i);}
   const rad=i=>Math.max(FN[i][4]*.95,.8/k);
   const fillSet=(arr,style,grow)=>{if(!arr.length)return;ctx.fillStyle=style;ctx.beginPath();for(const i of arr){const f=FN[i],r=rad(i)*grow;ctx.moveTo(f[2]+r,f[3]);ctx.arc(f[2],f[3],r,0,6.2832);}ctx.fill();};
   buckets.forEach((b,l)=>fillSet(b,`rgba(196,205,224,${LV[l]})`,1));
   fillSet(born,`rgba(210,245,106,${.40+.55*fade})`,1+.9*fade);
   fillSet(died,`rgba(255,176,0,${.85*fade})`,1+.4*fade);
+  fillSet(mvIn,`rgba(197,139,255,${.40+.55*fade})`,1+.9*fade);
+  fillSet(mvOut,`rgba(197,139,255,${.6*fade})`,1+.4*fade);
   // new folder rings
   for(let s0=Math.max(0,s-2);ch&&s0<=s;s0++){const age=(s-s0)+t;if(age>=3)continue;const fa=1-age/3;
     ctx.strokeStyle=`rgba(255,255,255,${.3+.6*fa})`;ctx.lineWidth=(1+1.6*fa)*1.2/k;ctx.beginPath();
@@ -162,7 +168,7 @@ function draw(){
     const boxes=[],onscreen=(sx,sy)=>sx>-50&&sx<W+50&&sy>-20&&sy<H+20;
     const place=(txt,sx,sy,col,font)=>{ctx.font=font;const w=ctx.measureText(txt).width,h=13,bx=[sx-w/2-3,sy-h/2-1,sx+w/2+3,sy+h/2+1];
       for(const q of boxes)if(bx[0]<q[2]&&bx[2]>q[0]&&bx[1]<q[3]&&bx[3]>q[1])return false;boxes.push(bx);halo(txt,sx,sy,col);return true;};
-    if(sel&&sel.kind==="func"){const f=FN[sel.i],[sx,sy]=toScreen(f[2],f[3]);place(f[0],sx,sy-12,"#ffe9a8","bold 12px system-ui");}
+    if(sel&&sel.kind==="func"){const f=FN[sel.i],[sx,sy]=toScreen(f[2],f[3]);place(nameAt(sel.i,s),sx,sy-12,"#ffe9a8","bold 12px system-ui");}
     for(let f=0;f<F.length;f++){if(!hubSet.has(f)||!fileCount[s][f])continue;const o=F[f];if(o.r*k<=9)continue;const [sx,sy]=toScreen(o.x,o.y-o.r);
       if(onscreen(sx,sy))place(o.p.split("/").pop(),sx,sy+8,"#f6ecd2","10.5px system-ui");}
     const ds=[];for(const d of D.dirs){let live=0;for(const f of d.f)if(fileCount[s][f])live+=fileCount[s][f];if(live>=15)ds.push([live,d]);}
@@ -220,7 +226,7 @@ function closePanel(){sel=null;$("panel").classList.remove("open");document.body
 $("x").onclick=closePanel;
 const lbl=s=>D.meta.snaps[s].label;
 function pretty(k){return k.replace(/^(struct|state|arch|def|threat|sec|llm|ml|dl)_/,"").replace(/_/g," ");}
-function links(ids){return ids.slice(0,24).map(i=>`<a data-f="${i}">${esc(FN[i][0])}</a>`).join("")+(ids.length>24?`<span class="note"> +${ids.length-24} more</span>`:"");}
+function links(ids){return ids.slice(0,24).map(i=>`<a data-f="${i}">${esc(nameAt(i,Math.min(N-1,Math.floor(T+1e-9))))}</a>`).join("")+(ids.length>24?`<span class="note"> +${ids.length-24} more</span>`:"");}
 function bars(obj,max){const ks=Object.keys(obj);if(!ks.length)return '<div class="note">none recorded</div>';
   return ks.map(k=>`<div class="bar"><span class="t">${esc(pretty(k))}</span><span class="w"><i style="width:${Math.min(100,100*obj[k]/max)}%"></i></span><span class="n">${obj[k]}</span></div>`).join("");}
 function selectFunc(i){setPlaying(false);sel={kind:"func",i};const f=FN[i],s=Math.min(N-1,Math.floor(T+1e-9)),fl=F[f[1]];
@@ -229,12 +235,18 @@ function selectFunc(i){setPlaying(false);sel={kind:"func",i};const f=FN[i],s=Mat
     else if(e[0]===i&&inRg(rg,s))callees.push(e[1]);});
   const rg=f[14],first=rg[0],last=rg[rg.length-1],now=alive[s][i];
   const life=now?`alive now · first seen ${lbl(first)}`:(s<first?`not born yet · first seen ${lbl(first)}`:`gone · last seen ${lbl(last)}`);
+  const h=f[15]||{},hist=[];
+  (h.names||[]).slice(1).forEach((n,q)=>hist.push([n[0],`renamed from ${esc(h.names[q][1])} to ${esc(n[1])}`]));
+  (h.from||[]).forEach(m=>hist.push([m[0],`moved here from <a data-f="${m[1]}">${esc(F[FN[m[1]][1]].p)}</a>`]));
+  (h.to||[]).forEach(m=>hist.push([m[0],`moved to <a data-f="${m[1]}">${esc(F[FN[m[1]][1]].p)}</a>`]));
+  hist.sort((a,b)=>a[0]-b[0]);
   const mx=Math.max(1,...series),pts=series.map((v,q)=>`${(q/(Math.max(1,N-1)))*300},${42-(v/mx)*36}`).join(" ");
   const alv=[];for(let k=0;k<rg.length;k+=2)alv.push(`<rect x="${rg[k]/Math.max(1,N-1)*300}" y="0" width="${Math.max(2,(rg[k+1]-rg[k])/Math.max(1,N-1)*300)}" height="46" fill="rgba(56,214,164,.12)"/>`);
   const cur=`<line x1="${s/Math.max(1,N-1)*300}" x2="${s/Math.max(1,N-1)*300}" y1="0" y2="46" stroke="#ffe9a8" stroke-width="1"/>`;
-  $("pbody").innerHTML=`<h2>${esc(f[0])}</h2><div class="sub">${esc(fl.p)}</div>
+  $("pbody").innerHTML=`<h2>${esc(nameAt(i,s))}</h2><div class="sub">${esc(fl.p)}</div>
   <div>${f[8]?`<span class="badge">${esc(f[8])}</span>`:""}${f[10]?'<span class="badge">public</span>':""}${f[11]?'<span class="badge">documented</span>':'<span class="badge">undocumented</span>'}</div>
   <div class="note">${life}</div>
+  ${hist.length?`<h3>Renames and moves</h3><div class="list">${hist.map(x=>`<div>${lbl(x[0])}: ${x[1]}</div>`).join("")}</div>`:""}
   <h3>GitGalaxy metrics <span class="note" style="text-transform:none;letter-spacing:0">(as of ${lbl(last)})</span></h3>
   <div class="grid"><div class="kv"><b>${f[5]}</b><span>lines</span></div><div class="kv"><b>${f[6]}</b><span>complexity</span></div><div class="kv"><b>${f[7]}</b><span>arguments</span></div>
   <div class="kv"><b>${f[9]}</b><span>z-score</span></div><div class="kv"><b>${callers.length}</b><span>callers now</span></div><div class="kv"><b>${callees.length}</b><span>calls now</span></div></div>
@@ -257,14 +269,16 @@ function selectFile(f){setPlaying(false);sel={kind:"file",f};const o=F[f],s=Math
   <h3>GitGalaxy risk (0 to 100)</h3>${Object.keys(o.risk).length?bars(o.risk,100):'<div class="note">not recorded</div>'}`;
   $("pbody").querySelectorAll("[data-f]").forEach(a=>a.onclick=()=>selectFunc(+a.dataset.f));openPanel();draw();}
 $("q").addEventListener("keydown",e=>{if(e.key!=="Enter")return;const q=e.target.value.trim().toLowerCase();if(!q)return;const s=Math.floor(T+1e-9);
-  let hit=-1;for(let i=0;i<FN.length&&hit<0;i++)if(alive[s][i]&&FN[i][0].toLowerCase().includes(q))hit=i;
-  if(hit<0)for(let i=0;i<FN.length&&hit<0;i++)if(FN[i][0].toLowerCase().includes(q))hit=i;
+  const any=f=>[f[0],...((f[15]&&f[15].names)||[]).map(n=>n[1])].some(n=>n.toLowerCase().includes(q));
+  let hit=-1;for(let i=0;i<FN.length&&hit<0;i++)if(alive[s][i]&&any(FN[i]))hit=i;
+  if(hit<0)for(let i=0;i<FN.length&&hit<0;i++)if(any(FN[i]))hit=i;
   if(hit<0){e.target.style.borderColor="#ffb000";return;}e.target.style.borderColor="";
   if(!alive[s][hit])T=FN[hit][14][0];selectFunc(hit);
   const f=FN[hit];view.tx=(W-($("panel").classList.contains("open")&&W>700?360:0))/2-f[2]*view.k;view.ty=H/2+f[3]*view.k;draw();});
 
 /* ---------- boot ---------- */
 $("title").textContent=D.meta.title;
+if(!D.meta.tracked)$("legmv").style.display="none";
 if(FULLY>=1.5)$("legold").textContent=Math.round(FULLY)+"+ yr";
 if(D.meta.dropped_files>0){const n=$("dropnote");n.style.display="block";n.textContent=`${D.meta.dropped_files.toLocaleString()} small files (${(D.meta.dropped_funcs||0).toLocaleString()} functions) are not drawn`;}
 window.addEventListener("resize",resize);resize();

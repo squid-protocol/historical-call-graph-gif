@@ -36,7 +36,7 @@ def make_dataset(n_snaps=4):
 def test_ingest_identity_and_calls():
     ds = make_dataset()
     names = [f.name for f in ds.funcs]
-    assert names.count("parse") == 2                      # a move is a death plus a birth, never a silent match
+    assert names.count("parse") == 2                      # ingest alone never matches across files
     hub = next(i for i, f in enumerate(ds.funcs) if f.name == "hub")
     assert hub in ds.alive[0] and hub in ds.alive[3]
     callers = {a for a, b in ds.calls[0] if b == hub}
@@ -93,7 +93,7 @@ def test_scene_and_html_roundtrip(tmp_path):
     D = json.loads(m.group(1))
     assert len(D["meta"]["snaps"]) == 4
     assert len(D["funcs"]) == len(ds.funcs)
-    assert all(len(f) == 15 for f in D["funcs"])
+    assert all(len(f) == 16 for f in D["funcs"])
     assert "__TITLE__" not in text and "/*__DATA__*/" not in text
 
 
@@ -176,7 +176,7 @@ def test_scan_all_skips_a_failed_snapshot(tmp_path, monkeypatch):
     from historical_call_graph_gif import scan
     monkeypatch.setattr(scan, "find_scanner", lambda: "fake")
 
-    def fake(repo, pick, idx, work, scanner, history):
+    def fake(repo, pick, idx, work, scanner, history, flags):
         if idx == 1:
             raise RuntimeError("boom\ndetail")
         db = work / f"{idx}.db"
@@ -445,3 +445,13 @@ def test_render_gif_respects_gif_width(tmp_path):
     st = style.resolve("square", size="640x640", formats="gif", frames_per_snapshot=1, gif_width=320)
     made = gif.render(sc, tmp_path, name="demo", style=st, jobs=1, progress=lambda m: None)
     assert Image.open(made[0]).size[0] == 320
+
+
+def test_the_largest_file_is_always_in_frame():
+    from types import SimpleNamespace
+    xy = np.vstack([np.random.default_rng(0).uniform(-10, 10, (400, 2)), [[0, 60]]])
+    r = np.r_[np.ones(400), 20.0]
+    sc = SimpleNamespace(ds=SimpleNamespace(tracked=True), lay=SimpleNamespace(file_xy=xy, file_r=r, extent=80, files=[]))
+    st = style.resolve()
+    geo = gif.geometry(sc, st)
+    assert geo["ylim"][1] - geo["top"] / geo["k"] >= 80               # its top edge stays below the header

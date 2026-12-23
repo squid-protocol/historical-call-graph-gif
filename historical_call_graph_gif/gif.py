@@ -23,7 +23,7 @@ from .scene import Scene, age_full_years, road_age_years, road_ages, snap_years
 from .style import Style
 
 BG = "#0b0f17"
-BIRTH, DEATH = "#d2f56a", "#ffb000"
+BIRTH, DEATH, MOVE = "#d2f56a", "#ffb000", "#c58bff"
 AGE_COLORS = ["#d2f56a", "#38d6a4", "#3b86f0"]      # new -> old: lime, teal, blue (colour-blind safe ramp)
 PT_PER_PX = 72 / 100                                  # figures are drawn at 100 dpi
 
@@ -92,11 +92,11 @@ def _note_lines(st: Style) -> list[str]:
     return textwrap.wrap(note, per_line) or [""]
 
 
-def _header_height(st: Style) -> float:
+def _header_height(st: Style, tracked: bool = False) -> float:
     T = _text_scale(st)
     h = st.pad_top + 12 * T + 36 * T + 36 * T            # title, stats row
     if st.show_legend:
-        h += 62 * T + 18 * T * len(_note_lines(st))      # legend block, explanation lines
+        h += (70 if tracked else 62) * T + 18 * T * len(_note_lines(st))      # legend block, explanation lines
     return h + 14 * T
 
 
@@ -104,13 +104,16 @@ def geometry(sc: Scene, st: Style) -> dict:
     """Map placement: pixels per data unit and the data coordinates visible in the frame."""
     lay = sc.lay
     W, H, T = st.width, st.height, _text_scale(st)
-    top = _header_height(st)
+    top = _header_height(st, sc.ds.tracked)
     bottom = st.pad_bottom + (150 * T if st.show_captions else 40 * T)
     free_h, free_w = max(H - top - bottom, 100), W
     fxy, fr = lay.file_xy, lay.file_r
     if len(fr):                       # fit to the layout's real outline (trimming a few far outliers), not a circle
         x0, x1 = np.percentile(fxy[:, 0] - fr, 0.5), np.percentile(fxy[:, 0] + fr, 99.5)
         y0, y1 = np.percentile(fxy[:, 1] - fr, 0.5), np.percentile(fxy[:, 1] + fr, 99.5)
+        big = np.argsort(-fr)[:12]    # the largest files are never outliers: cropping one would put it under the title
+        x0, x1 = min(x0, (fxy[big, 0] - fr[big]).min()), max(x1, (fxy[big, 0] + fr[big]).max())
+        y0, y1 = min(y0, (fxy[big, 1] - fr[big]).min()), max(y1, (fxy[big, 1] + fr[big]).max())
         cx, cy, ex, ey = (x0 + x1) / 2, (y0 + y1) / 2, max((x1 - x0) / 2, 5), max((y1 - y0) / 2, 5)
     else:
         cx = cy = 0.0
@@ -169,7 +172,11 @@ def render_frame(args) -> str:
     alive = P["alive"][s]
     prev = P["alive"][s - 1] if s else alive
     born, died = np.where(alive & ~prev)[0], np.where(prev & ~alive)[0]
-    stay = np.where(alive & ~(alive & ~prev))[0]
+    moved = {y: x for y, x in ds.moved[s].items() if alive[y] and prev[x]}
+    renamed = [i for i in ds.renamed[s] if alive[i]]
+    arrived, left = np.array(sorted(moved) + renamed, int), np.array(sorted(set(moved.values())), int)
+    born, died = np.setdiff1d(born, arrived), np.setdiff1d(died, left)
+    stay = np.setdiff1d(np.where(alive & prev)[0], arrived)
     pxs = lambda r: (r * 2 * k) ** 2 * 0.5                 # data radius -> marker area
     fx, fr = lay.file_xy, lay.file_r
     live_files = set(int(lay.func_file[i]) for i in np.where(alive | prev)[0])
@@ -203,6 +210,10 @@ def render_frame(args) -> str:
         ax.scatter(xy[born, 0], xy[born, 1], s=pxs(rr[born]) * (2.0 + 2.6 * fade), c=[_rgba(BIRTH, 0.40 + 0.55 * fade)], linewidths=0, zorder=2.2)
     if len(died):
         ax.scatter(xy[died, 0], xy[died, 1], s=pxs(rr[died]) * (2.0 + 1.6 * fade), c=[_rgba(DEATH, 0.85 * fade)], linewidths=0, zorder=2.2)
+    if len(arrived):
+        ax.scatter(xy[arrived, 0], xy[arrived, 1], s=pxs(rr[arrived]) * (2.0 + 2.6 * fade), c=[_rgba(MOVE, 0.40 + 0.55 * fade)], linewidths=0, zorder=2.2)
+    if len(left):
+        ax.scatter(xy[left, 0], xy[left, 1], s=pxs(rr[left]) * (2.0 + 1.6 * fade), c=[_rgba(MOVE, 0.6 * fade)], linewidths=0, zorder=2.2)
     # data-space labels with collision avoidance
     halo = [pe.withStroke(linewidth=2.5 * S, foreground=BG)]
     boxes = []
@@ -263,18 +274,23 @@ def render_frame(args) -> str:
         lx = gx1 + 24 * T
         ov.text(lx, y + 2 * T, "road colour = age of the road", color="#d5dcec", fontsize=12 * T, va="top")
         ov.text(lx, y + 24 * T, "road width = calls merged into it", color="#d5dcec", fontsize=12 * T, va="top")
-        bx = lx + 360 * T if W >= 1400 or T < 1.3 else W - 150 * T
+        bx = lx + 360 * T if W >= 1400 or T < 1.3 else W - 200 * T
         ov.text(bx, y, "●", color=DEATH, fontsize=15 * T, va="top")
         ov.text(bx + 26 * T, y + 2 * T, "died", color="#d5dcec", fontsize=12 * T, va="top")
         ov.text(bx, y + 22 * T, "●", color=BIRTH, fontsize=15 * T, va="top")
         ov.text(bx + 26 * T, y + 24 * T, "born", color="#d5dcec", fontsize=12 * T, va="top")
+        if ds.tracked:
+            ov.text(bx, y + 44 * T, "●", color=MOVE, fontsize=15 * T, va="top")
+            ov.text(bx + 26 * T, y + 46 * T, "moved or renamed", color="#d5dcec", fontsize=12 * T, va="top")
+            y += 8 * T
         y += 62 * T
         for line in _note_lines(st):
             ov.text(sx, y, line, color="#9aa6bf", fontsize=10.5 * T, va="top")
             y += 18 * T
     # bottom: footer, caption, new-folder callout, credit
     base = H - st.pad_bottom
-    foot = "A file that moves shows as a death plus a birth."
+    foot = ("A renamed function keeps its dot; a moved one gets a new dot in its new file." if ds.tracked
+            else "A function that is renamed or moves shows as a death plus a birth.")
     if lay.dropped_files:
         foot += f"   Not drawn: {lay.dropped_files:,} small files ({lay.dropped_funcs:,} functions)."
     ov.text(sx, base - 8 * T, foot, color="#7f8aa3", fontsize=_fit_pt(foot, 9.5 * T, avail, 6), va="bottom")

@@ -7,7 +7,7 @@ Turn a git repository's history into a road map of its call network:
 
 Every file is a circle, every function a dot in it. Files that call each other sit near each other, and calls between
 files are merged into **roads**: road width is how many calls it carries, road colour is its age (green when new,
-blue when old). New functions flash green, removed ones flash amber. Click any function to see what
+blue when old). New functions flash green, removed ones flash amber, moved or renamed ones violet. Click any function to see what
 [GitGalaxy](https://gitgalaxy.io) knows about it.
 
 The layout is computed once for the whole history, so nothing moves between frames: you see the same city
@@ -90,13 +90,15 @@ follow the spacing (quarters, months or dates).
 
 Other options: `--ref main`, `--until`, `--formats html` (skip the GIF), `--jobs 4`, `--history`
 (let GitGalaxy read git history too; slower, adds churn and stability to the file risk scores),
-`--keep-scans` (keep the per-snapshot databases), `--max-files 4000`.
+`--no-vendor` (leave out bundled third-party code), `--keep-scans` (keep the per-snapshot databases), `--max-files 4000`.
 
 Already have a multi-commit GitGalaxy database (one `repo_data` row per commit)?
 
 ```bash
-historical-call-graph-gif from-db path/to/master.db --repo curl
+historical-call-graph-gif from-db path/to/master.db --repo curl --git path/to/curl
 ```
+
+`--git` is optional; without it, renames and moves can only be confirmed by docstrings.
 
 ## The interactive page
 
@@ -113,9 +115,11 @@ Metrics in the panel are from the last snapshot the function appeared in.
 
 ## How to read it
 
-* A function is identified by (file, name). **A function that moves file shows as a death plus a birth.** Captions
-  report what share of the quarter's dead reappear under the same name, so a reorganisation reads as a move, not
-  as churn.
+* **Renames and moves are followed.** A function renamed inside its file keeps its dot. One that moves to another
+  file gets a new dot there, and the two are linked in the page. Both flash violet and are counted apart from births
+  and deaths. A link needs evidence: the same name in a file git reports as renamed, or matching body text or
+  docstrings between the two snapshots. Functions that were renamed and heavily rewritten, split or merged, or too short
+  to tell apart, still show as a death plus a birth. `--no-track` turns this off.
 * A *road* is all calls between one pair of files, merged. Calls are matched by name (same file first, otherwise a
   name that is unique in the snapshot), so ambiguous names are skipped.
 * Positions are a force-directed sketch: heavily connected files are pulled towards the centre, but distance is a
@@ -128,6 +132,10 @@ Metrics in the panel are from the last snapshot the function appeared in.
 Tested on C, C++, Java, Python, Go, Rust, Zig, TypeScript, Ruby, PHP, Perl, MATLAB, Fortran and Scheme
 repositories, up to about 100,000 functions (OpenCV). Histories with more than `--max-files` files keep the files
 with the most functions and say how many are not drawn. Scan time is GalaxyScope's, per snapshot.
+
+The scanner skips folders that look like bundled third-party code, and older versions do so even when the folder is
+the project's own (`expat/` in expat). The tool asks newer scanners to keep those folders, and warns when most of a
+snapshot's source files were left out.
 
 ## Licence
 

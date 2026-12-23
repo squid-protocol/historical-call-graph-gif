@@ -1,5 +1,8 @@
 historical-call-graph-gif
 Copyright 2026 Joe Esquibel
 
+historical_call_graph_gif/identity.py is adapted from the function ledger of structural-fingerprint-scanner,
+Copyright 2026 Joe Esquibel, and is licensed here under the Apache License 2.0 by its author.
+
 This product runs the GitGalaxy scanner (galaxyscope) as a separate program; it is licensed
 separately and is not part of this distribution.

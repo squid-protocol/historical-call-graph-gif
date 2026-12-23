@@ -28,7 +28,7 @@ class Scene:
     roads: list = field(default_factory=list)
     captions: list = field(default_factory=list)
     new_dirs: list = field(default_factory=list)        # per snapshot: [(dir, n_funcs, [file ids])]
-    stats: list = field(default_factory=list)           # per snapshot: dict(funcs, calls, roads, born, died)
+    stats: list = field(default_factory=list)           # per snapshot: dict(funcs, calls, roads, born, died, moved, renamed)
 
     @property
     def n(self) -> int:
@@ -104,7 +104,9 @@ def build_scene(ds: Dataset, lay: Layout) -> Scene:
     for s in range(n):
         alive = {i for i in ds.alive[s] if ff[i] >= 0}
         prev = {i for i in ds.alive[s - 1] if ff[i] >= 0} if s else set()
-        born, died = alive - prev, prev - alive
+        moved = {y: x for y, x in ds.moved[s].items() if y in alive and x in prev}
+        born, died = alive - prev - set(moved), prev - alive - set(moved.values())
+        renamed = ds.renamed[s] & alive
         per_dir, per_dir_files = Counter(), defaultdict(set)
         for i in alive:
             d = dir_of(ds.funcs[i].path)
@@ -118,18 +120,17 @@ def build_scene(ds: Dataset, lay: Layout) -> Scene:
         sc.new_dirs.append(fresh)
         n_roads = sum(1 for r in sc.roads if r.counts[s])
         sc.stats.append(dict(funcs=len(alive), calls=len(ds.calls[s]), roads=n_roads,
-                             born=len(born), died=len(died)))
+                             born=len(born), died=len(died), moved=len(moved), renamed=len(renamed)))
         label = ds.snaps[s].label
         if s == 0:
             cap = f"{label}: first snapshot. {len(alive):,} functions in {len(set(int(ff[i]) for i in alive)):,} files."
         else:
-            cap = f"{ds.snaps[s - 1].label} to {label}: {len(born):,} born, {len(died):,} died."
-            if len(died) >= 10:
+            cap = f"{ds.snaps[s - 1].label} to {label}: {len(born):,} born, {len(died):,} died"
+            cap += "".join(f", {k:,} {what}" for k, what in ((len(moved), "moved"), (len(renamed), "renamed")) if k) + "."
+            if not ds.tracked and len(died) >= 10:
                 bn = {ds.funcs[i].name for i in born}
-                moved = sum(1 for i in died if ds.funcs[i].name in bn)
-                pct = round(100 * moved / len(died))
-                cap += (f" {pct}% of the dead reappear under the same name, so mostly moves."
-                        if pct >= 50 else f" Only {pct}% of the dead reappear by name, so mostly real removals.")
+                pct = round(100 * sum(1 for i in died if ds.funcs[i].name in bn) / len(died))
+                cap += f" {pct}% of the dead reappear under the same name (renames were not tracked)."
         if fresh:
             cap += " New folder: " + ", ".join(f"{d} ({k:,} functions)" for d, k, _ in fresh[:3]) + "."
         sc.captions.append(cap)

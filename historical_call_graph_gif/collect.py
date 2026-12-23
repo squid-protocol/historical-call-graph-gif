@@ -3,8 +3,10 @@
 """Read GitGalaxy scan databases into one history-wide ``Dataset``.
 
 A function is identified across snapshots by (file path, name, nth same-name
-function in that file). A function that moves to another file therefore shows
-as a death plus a birth; the captions say so rather than hiding it.
+function in that file). Functions that this leaves unmatched between two
+snapshots go through :mod:`.identity`: one renamed inside its file keeps its
+record, and one that moved to another file is a second record linked to the first
+(a position belongs to one file, so a move cannot stay the same dot).
 """
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import identity
 
 # function_data columns that are metadata, not keyword/signal counters
 _BASE = {
@@ -41,6 +45,7 @@ class FuncRec:
     first: int
     last: int
     info: dict = field(default_factory=dict)      # metrics from the last snapshot it was seen in
+    names: list = field(default_factory=list)     # [(snapshot, name)] when it was renamed; the first entry is its original name
 
 
 @dataclass
@@ -51,13 +56,21 @@ class Dataset:
     alive: list[set] = field(default_factory=list)            # per snapshot: set of func idx
     calls: list[set] = field(default_factory=list)            # per snapshot: set of (src, dst)
     files: dict = field(default_factory=dict)                 # path -> info dict (latest)
+    renamed: list[set] = field(default_factory=list)          # per snapshot: funcs that arrived under a new name
+    moved: list[dict] = field(default_factory=list)           # per snapshot: new func idx -> old func idx, other file
+    sources: list[set] = field(default_factory=list)          # per snapshot: paths of the files the scanner read
+    tracked: bool = False                                     # were renames and moves looked for?
     _index: dict = field(default_factory=dict)
+    _where: dict = field(default_factory=dict)                # func idx -> (start line, loc, docstring), latest snapshot
 
     def __post_init__(self):
         n = len(self.snaps)
         if not self.alive:
             self.alive = [set() for _ in range(n)]
             self.calls = [set() for _ in range(n)]
+        self.renamed = self.renamed or [set() for _ in range(n)]
+        self.moved = self.moved or [{} for _ in range(n)]
+        self.sources = self.sources or [set() for _ in range(n)]
 
 
 def drop_leading_empty(ds: Dataset) -> Dataset:
@@ -67,8 +80,10 @@ def drop_leading_empty(ds: Dataset) -> Dataset:
         k += 1
     if k:
         ds.snaps, ds.alive, ds.calls = ds.snaps[k:], ds.alive[k:], ds.calls[k:]
+        ds.renamed, ds.moved, ds.sources = ds.renamed[k:], ds.moved[k:], ds.sources[k:]
         for f in ds.funcs:
             f.first, f.last = max(0, f.first - k), max(0, f.last - k)
+            f.names = [(max(0, s - k), name) for s, name in f.names]
     return ds
 
 
@@ -99,6 +114,8 @@ def _ingest(ds: Dataset, s: int, file_map: dict, rows, cols: list[str]) -> None:
     by_name_global = defaultdict(list)
     pending_calls = []
     names_in_file = defaultdict(dict)
+    ds._where = {}
+    ds.sources[s] = {fm[0] for fm in file_map.values()}
     for path, frows in per_file.items():
         frows.sort(key=lambda r: (r[c["start_line"]] or 0) if "start_line" in c else 0)
         seen = defaultdict(int)
@@ -126,6 +143,8 @@ def _ingest(ds: Dataset, s: int, file_map: dict, rows, cols: list[str]) -> None:
                 "tok": r[c["token_mass"]] or 0 if "token_mass" in c else 0,
                 "sig": sig,
             }
+            ds._where[idx] = (int((r[c["start_line"]] if "start_line" in c else 0) or 0), int(r[c["loc"]] or 0),
+                              str((r[c["docstring"]] if "docstring" in c else "") or ""))
             ds.alive[s].add(idx)
             names_in_file[path].setdefault(name, idx)
             by_name_global[name].append(idx)
@@ -145,6 +164,68 @@ def _ingest(ds: Dataset, s: int, file_map: dict, rows, cols: list[str]) -> None:
                 edges.add((idx, tgt))
 
 
+def _track(ds: Dataset, s: int, before: dict, git: identity.GitText | None) -> None:
+    """Link the functions that vanished before snapshot ``s`` to the ones that appeared in it."""
+    def funcs(ids, where):
+        return {i: identity.Func(ds.funcs[i].path, ds.funcs[i].name, *where[i]) for i in sorted(ids)}
+
+    dead, born = ds.alive[s - 1] - ds.alive[s], ds.alive[s] - ds.alive[s - 1]
+    links = identity.match(funcs(dead, before), funcs(born, ds._where), ds.snaps[s - 1].commit, ds.snaps[s].commit, git)
+    same = {}                                  # new record -> the older record it continues
+    for x, (y, _stage) in links.items():
+        old, new = ds.funcs[x], ds.funcs[y]
+        if old.path != new.path or new.first != s:
+            ds.moved[s][y] = x
+            continue
+        same[y] = x
+        ds.renamed[s].add(x)
+        old.names = (old.names or [(old.first, old.name)]) + [(s, new.name)]
+        # the old name is free again: a later function that takes it is another function
+        ds._index.pop((old.path, old.name, old.nth), None)
+        ds._index[(new.path, new.name, new.nth)] = x
+        old.name, old.nth, old.last, old.info = new.name, new.nth, s, new.info
+        ds._where[x] = ds._where.pop(y)
+    if same:
+        ds.alive[s] = {same.get(i, i) for i in ds.alive[s]}
+        ds.calls[s] = {(same.get(a, a), same.get(b, b)) for a, b in ds.calls[s]}
+
+
+def _compact(ds: Dataset) -> None:
+    """Drop the records that were folded into an older one and renumber the rest."""
+    live = set().union(*ds.alive) if ds.alive else set()
+    new = {old: k for k, old in enumerate(sorted(live))}
+    ds.funcs = [ds.funcs[i] for i in sorted(live)]
+    ds.alive = [{new[i] for i in a} for a in ds.alive]
+    ds.calls = [{(new[a], new[b]) for a, b in c} for c in ds.calls]
+    ds.renamed = [{new[i] for i in r} for r in ds.renamed]
+    ds.moved = [{new[y]: new[x] for y, x in m.items()} for m in ds.moved]
+    ds._index = {k: new[i] for k, i in ds._index.items() if i in new}
+    ds._where = {}
+
+
+def _build(ds: Dataset, load, repo: Path | None, track: bool) -> Dataset:
+    """Ingest every snapshot in order; ``load(s)`` returns (file map, function rows, columns)."""
+    ds.tracked = track
+
+    def run(git):
+        before: dict = {}
+        for s in range(len(ds.snaps)):
+            _ingest(ds, s, *load(s))
+            if track and s:
+                _track(ds, s, before, git)
+                if git:
+                    git.forget(ds.snaps[s - 1].commit)
+            before = ds._where
+
+    if track and repo:
+        with identity.GitText(repo) as git:
+            run(git)
+    else:
+        run(None)
+    _compact(ds)
+    return ds
+
+
 def _file_info(con: sqlite3.Connection) -> dict:
     have = _cols(con, "file_data")
     sel = [x for x in _FILE_COLS if x in have]
@@ -159,23 +240,29 @@ def _fold_files(ds: Dataset, info: dict) -> None:
         ds.files[p] = d
 
 
-def from_snapshot_dbs(title: str, picks, dbs: list[Path]) -> Dataset:
-    """Per-snapshot databases (what ``historical-call-graph-gif make`` produces)."""
+def from_snapshot_dbs(title: str, picks, dbs: list[Path], repo: Path | None = None, track: bool = True) -> Dataset:
+    """Per-snapshot databases (what ``historical-call-graph-gif make`` produces).
+
+    ``repo`` is the git repository the snapshots came from; with it, renames and moves are followed by text.
+    """
     ds = Dataset(title, [Snapshot(p.label, p.date, p.commit) for p in picks])
-    for s, db in enumerate(dbs):
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+
+    def load(s):
+        con = sqlite3.connect(f"file:{dbs[s]}?mode=ro", uri=True)
         try:
             file_map = {i: (p, l) for i, p, l in con.execute("SELECT id, file_path, language FROM file_data")}
             cols = _cols(con, "function_data")
             rows = con.execute(f"SELECT {', '.join(cols)} FROM function_data").fetchall()
-            _ingest(ds, s, file_map, rows, cols)
             _fold_files(ds, _file_info(con))
+            return file_map, rows, cols
         finally:
             con.close()
-    return ds
+
+    return _build(ds, load, repo, track)
 
 
-def from_master_db(title: str, db: Path, commits: list[tuple[str, str, str]]) -> Dataset:
+def from_master_db(title: str, db: Path, commits: list[tuple[str, str, str]], repo: Path | None = None,
+                   track: bool = True) -> Dataset:
     """A multi-commit database (one ``repo_data`` row per commit, e.g. a temporal-crucible DB).
 
     ``commits``: (label, date, commit_hash) per snapshot, oldest first.
@@ -188,7 +275,8 @@ def from_master_db(title: str, db: Path, commits: list[tuple[str, str, str]]) ->
         if h in want:
             fmaps[want[h]][fid] = (p, lang)
     cols = _cols(con, "function_data")
-    for s in range(len(commits)):
+
+    def load(s):
         ids = list(fmaps[s])
         rows = []
         for k in range(0, len(ids), 400):
@@ -196,9 +284,12 @@ def from_master_db(title: str, db: Path, commits: list[tuple[str, str, str]]) ->
             rows += con.execute(
                 f"SELECT {', '.join(cols)} FROM function_data WHERE file_id IN ({','.join('?' * len(chunk))})", chunk
             ).fetchall()
-        _ingest(ds, s, fmaps[s], rows, cols)
-    con.close()
-    return ds
+        return fmaps[s], rows, cols
+
+    try:
+        return _build(ds, load, repo, track)
+    finally:
+        con.close()
 
 
 def master_db_commits(db: Path, n="auto", repo_name: str | None = None) -> list[tuple[str, str, str]]:
