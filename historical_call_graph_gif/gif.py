@@ -334,7 +334,7 @@ def _ffmpeg_gif(ff, pat, dst, st: Style, fps_in: float, tmp: Path) -> None:
     sc = f"scale={st.gif_width}:-2:flags=lanczos"
     pal = tmp / "pal.png"
     subprocess.run([ff, "-y", "-loglevel", "error", "-framerate", f"{fps_in:.4f}", "-i", pat, "-vf",
-                    f"{pad}{sc},palettegen=max_colors={st.q['gif_colors']}:stats_mode=diff", str(pal)], check=True)
+                    f"{pad}{sc},palettegen=max_colors={st.q['gif_colors']}:stats_mode=full", str(pal)], check=True)
     subprocess.run([ff, "-y", "-loglevel", "error", "-framerate", f"{fps_in:.4f}", "-i", pat, "-i", str(pal), "-lavfi",
                     f"{pad}{sc}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle", str(dst)], check=True)
 
