@@ -27,6 +27,12 @@ def scene_to_dict(sc: Scene) -> dict:
     keep = [i for i in range(len(ds.funcs)) if lay.func_file[i] >= 0]
     remap = {old: new for new, old in enumerate(keep)}
     funcs = []
+    came, went = {}, {}                     # func -> [[snapshot, other func], ...]
+    for s, m in enumerate(ds.moved):
+        for y, x in m.items():
+            if y in remap and x in remap:
+                came.setdefault(y, []).append([s, remap[x]])
+                went.setdefault(x, []).append([s, remap[y]])
     for old in keep:
         f = ds.funcs[old]
         flags = [old in ds.alive[s] for s in range(n)]
@@ -34,7 +40,8 @@ def scene_to_dict(sc: Scene) -> dict:
         sig = dict(sorted(info.get("sig", {}).items(), key=lambda kv: -kv[1])[:12])
         funcs.append([f.name, int(lay.func_file[old]), _r(lay.func_xy[old][0]), _r(lay.func_xy[old][1]), _r(lay.func_r[old], 2),
                       info.get("loc", 0), info.get("cx", 0), info.get("args", 0), info.get("arch", ""), info.get("z", 0),
-                      info.get("pub", 0), info.get("doc", 0), info.get("tok", 0), sig, runs(flags)])
+                      info.get("pub", 0), info.get("doc", 0), info.get("tok", 0), sig, runs(flags),
+                      {k: v for k, v in (("names", f.names), ("from", came.get(old)), ("to", went.get(old))) if v}])
     ever = Counter()
     edge_flags = {}
     for s in range(n):
@@ -62,7 +69,7 @@ def scene_to_dict(sc: Scene) -> dict:
     return {
         "meta": {"title": ds.title, "ext": _r(lay.extent), "dropped_files": lay.dropped_files, "dropped_funcs": lay.dropped_funcs,
                  "snaps": [{"label": s.label, "date": s.date, "commit": s.commit[:10], **sc.stats[k]} for k, s in enumerate(ds.snaps)],
-                 "caps": sc.captions},
+                 "caps": sc.captions, "tracked": ds.tracked},
         "files": files, "funcs": funcs, "edges": edges, "roads": roads, "dirs": dirs,
         "hubs": [p for p, _ in wt.most_common(6)],
         "newdirs": [[{"d": d, "n": k, "f": fs} for d, k, fs in nd] for nd in sc.new_dirs],

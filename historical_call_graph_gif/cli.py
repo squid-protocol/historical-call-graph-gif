@@ -81,8 +81,12 @@ def cmd_make(args) -> int:
     picks, note = snapshots.plan_snapshots(repo, args.snapshots, ref=args.ref, since=args.since, until=args.until,
                                            every=args.every, spacing=args.spacing)
     _say(f"{title}: {len(picks)} snapshots, {picks[0].label} to {picks[-1].label}   [{note}]")
-    picks, dbs = scan.scan_all(repo, picks, work, jobs=args.jobs, history=args.history, progress=_say)
-    ds = collect.drop_leading_empty(collect.from_snapshot_dbs(title, picks, dbs))
+    picks, dbs = scan.scan_all(repo, picks, work, jobs=args.jobs, history=args.history, progress=_say,
+                               vendor=not args.no_vendor)
+    ds = collect.from_snapshot_dbs(title, picks, dbs, repo=repo, track=not args.no_track)
+    for line in scan.missing_source(repo, ds.snaps, ds.sources):
+        _say(line)
+    ds = collect.drop_leading_empty(ds)
     _build_outputs(ds, args, out, args.basename or title, st)
     if not args.keep_scans:
         shutil.rmtree(work, ignore_errors=True)
@@ -94,7 +98,8 @@ def cmd_from_db(args) -> int:
     from . import collect
     st = _make_style(args)
     commits = collect.master_db_commits(Path(args.db), args.snapshots, args.repo)
-    ds = collect.drop_leading_empty(collect.from_master_db(args.name or args.repo or Path(args.db).stem, Path(args.db), commits))
+    ds = collect.drop_leading_empty(collect.from_master_db(args.name or args.repo or Path(args.db).stem, Path(args.db), commits,
+                                                           repo=args.git, track=not args.no_track))
     out = Path(args.out).resolve()
     _build_outputs(ds, args, out, args.basename or ds.title, st)
     return 0
@@ -165,6 +170,8 @@ def _common(p: argparse.ArgumentParser) -> None:
     m_.add_argument("--hold", type=float, default=2.0, help="seconds to linger on the final frame (default 2; rounded up to whole source frames)")
     m_.add_argument("--frames-per-snapshot", type=int, default=4, help="rendered frames between snapshots (default 4; more = smoother, slower)")
     m_.add_argument("--no-smooth", action="store_true", help="MP4: do not dissolve between rendered frames")
+    p.add_argument("--no-track", action="store_true",
+                   help="do not follow renames and moves: show each as a death plus a birth")
     p.add_argument("--jobs", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)), help="parallel workers")
     p.add_argument("--max-files", type=int, default=4000, help="most files drawn; files with the most functions are kept (default 4000)")
 
@@ -182,11 +189,15 @@ def main(argv=None) -> int:
     m.add_argument("--spacing", choices=["time", "activity"], default="time",
                    help="space snapshots evenly in time (default) or in commit count, which gives busy periods more frames")
     m.add_argument("--history", action="store_true", help="let GitGalaxy read git history too (slower; adds churn/stability)")
+    m.add_argument("--no-vendor", action="store_true",
+                   help="leave out folders the scanner takes for bundled third-party code (drawn by default when the scanner supports it)")
     m.add_argument("--keep-scans", action="store_true", help="keep the per-snapshot scan databases")
     _common(m)
     m.set_defaults(fn=cmd_make)
     d = sub.add_parser("from-db", help="build outputs from an existing multi-commit GitGalaxy database")
     d.add_argument("db")
+    d.add_argument("--git", type=Path, metavar="PATH",
+                   help="the git repository the database was scanned from: lets renames and moves be checked against the code")
     d.add_argument("--repo", help="repo_name inside the database")
     _common(d)
     d.set_defaults(fn=cmd_from_db)
