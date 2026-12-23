@@ -455,3 +455,22 @@ def test_the_largest_file_is_always_in_frame():
     st = style.resolve()
     geo = gif.geometry(sc, st)
     assert geo["ylim"][1] - geo["top"] / geo["k"] >= 80               # its top edge stays below the header
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_gif_palette_keeps_colours_that_never_change(tmp_path):
+    """The legend is static: a palette built from the changing pixels only drew its blue in the violet of a move."""
+    from PIL import Image
+    rng = np.random.default_rng(0)
+    for i in range(24):
+        px = np.zeros((320, 320, 3), np.uint8)
+        px[:4, :4] = (59, 134, 240)                                    # the legend's "old road" blue, in every frame
+        shade = rng.uniform(0.2, 1, (240, 320, 1))
+        px[80:] = shade * np.where(rng.random((240, 320, 1)) < 0.5, (197, 139, 255), (210, 245, 106))
+        Image.fromarray(px).save(tmp_path / f"f{i:05d}.png")
+    st = style.resolve("square", size="320x320", gif_width=320)
+    gif._ffmpeg_gif(shutil.which("ffmpeg"), str(tmp_path / "f%05d.png"), tmp_path / "x.gif", st, 6.0, tmp_path)
+    im = Image.open(tmp_path / "x.gif")
+    im.seek(im.n_frames - 1)
+    r, g, b = im.convert("RGB").getpixel((2, 2))
+    assert abs(r - 59) < 30 and abs(g - 134) < 30 and abs(b - 240) < 30

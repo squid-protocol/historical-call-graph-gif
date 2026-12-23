@@ -1,5 +1,9 @@
 # historical-call-graph-gif
 
+![curl's call network from 1999 to 2026, growing from 409 to 6,977 functions](https://raw.githubusercontent.com/squid-protocol/historical-call-graph-gif/master/docs/media/curl.gif)
+
+*curl, 1999 to 2026: from 409 functions to 6,977. Watch late 2014, when the TLS code moves into `lib/vtls` (violet).*
+
 Turn a git repository's history into a road map of its call network:
 
 * an animated **GIF** and **MP4**, and
@@ -12,6 +16,21 @@ blue when old). New functions flash green, removed ones flash amber, moved or re
 
 The layout is computed once for the whole history, so nothing moves between frames: you see the same city
 being built, widened and rebuilt.
+
+## Examples
+
+| flask (Python), 2010 to 2026 | expat (C), 2001 to 2026 |
+|---|---|
+| ![flask's call network over time](https://raw.githubusercontent.com/squid-protocol/historical-call-graph-gif/master/docs/media/flask.gif) | ![expat's call network over time](https://raw.githubusercontent.com/squid-protocol/historical-call-graph-gif/master/docs/media/expat.gif) |
+| Between early 2019 and mid 2020 the package moves from `flask/` to `src/flask/`: 322 functions move, 84 die. | Between 2022 and 2024 one big test file is split up: 466 functions move, 17 die. |
+
+Made from full clones of each repository with:
+
+```bash
+historical-call-graph-gif make curl  -n 24 --preset square --gif-width 800
+historical-call-graph-gif make flask -n 14 --preset square --gif-width 640
+historical-call-graph-gif make expat -n 14 --preset square --gif-width 640     # needs a scanner with --include-vendor
+```
 
 ## Install
 
